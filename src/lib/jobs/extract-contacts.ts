@@ -28,9 +28,30 @@ function normalizeBrPhone(match: RegExpExecArray): string | null {
   return `+55${digits}`;
 }
 
+/**
+ * Turns common anti-spam spellings back into plain addresses before matching:
+ *   jobs [at] acme [dot] com · jobs(at)acme(dot)com · jobs {at} acme.com
+ *   jobs at acme dot com · vagas arroba empresa ponto com ponto br
+ * The bare-word form ("x at y dot z") only counts when a "dot"/"ponto" follows,
+ * so ordinary sentences like "work at home" are left alone.
+ */
+const BRACKET_AT_RE = /\s*[[({<]\s*(?:at|arroba)\s*[\])}>]\s*/gi;
+const BRACKET_DOT_RE = /\s*[[({<]\s*(?:dot|ponto)\s*[\])}>]\s*/gi;
+const BARE_WORDS_RE =
+  /([a-z0-9._%+-]+)\s+(?:at|arroba)\s+([a-z0-9-]+(?:\s+(?:dot|ponto)\s+[a-z0-9-]+)+)/gi;
+
+export function deobfuscateEmails(text: string): string {
+  return text
+    .replace(BRACKET_AT_RE, "@")
+    .replace(BRACKET_DOT_RE, ".")
+    .replace(BARE_WORDS_RE, (_m, user: string, domain: string) =>
+      `${user}@${domain.replace(/\s+(?:dot|ponto)\s+/gi, ".")}`,
+    );
+}
+
 export function extractEmails(text: string): string[] {
   if (!text) return [];
-  const matches = text.match(EMAIL_RE) ?? [];
+  const matches = deobfuscateEmails(text).match(EMAIL_RE) ?? [];
   const set = new Set<string>();
   for (const m of matches) {
     const cleaned = normalizeEmail(m);

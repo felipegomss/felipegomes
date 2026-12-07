@@ -20,7 +20,8 @@ function firstLine(text: string): string {
   return text.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
 }
 
-const MAX_COMMENTS = 200;
+// The monthly thread usually has 400+ top-level posts; 200 left most of it unread.
+const MAX_COMMENTS = 600;
 
 export const hnHiringAdapter: Adapter = {
   source: "hn-hiring",
