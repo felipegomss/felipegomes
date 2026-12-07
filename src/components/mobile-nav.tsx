@@ -18,6 +18,7 @@ import {
 	PlugIcon,
 	PlusIcon,
 	ScaleIcon,
+	SearchIcon,
 	SendIcon,
 	UtensilsIcon,
 	WrenchIcon,
@@ -88,12 +89,13 @@ export function MobileNav({ badges: badgesPromise }: { badges?: Promise<NavBadge
 			: []),
 	];
 	const moreActive = !tabs.some((t) => t.active);
-	const jobs = badges[`${base}/jobs`];
+	const applications = badges[`${base}/candidaturas`];
 
 	const more: Row[] = [
-		{ href: `${base}/jobs`, label: "Vagas", hint: jobs?.label, icon: <BriefcaseIcon /> },
+		{ href: `${base}/candidaturas`, label: "Candidaturas", hint: applications?.label, icon: <BriefcaseIcon /> },
 		{ href: `${base}/email`, label: "Compor email", icon: <SendIcon /> },
 		{ href: `${base}/email/sent`, label: "Emails enviados", icon: <InboxIcon /> },
+		{ href: `${base}/jobs`, label: "Vagas coletadas", icon: <SearchIcon /> },
 		{ href: `${base}/tools`, label: "Ferramentas", icon: <WrenchIcon /> },
 		{ href: `${base}/conta`, label: "Acesso e passkeys", icon: <FingerprintIcon /> },
 		{ href: `${base}/conta/integracoes`, label: "Integrações", icon: <PlugIcon /> },
@@ -162,7 +164,7 @@ export function MobileNav({ badges: badgesPromise }: { badges?: Promise<NavBadge
 				>
 					<EllipsisIcon />
 					Mais
-					{jobs?.count !== undefined && <span aria-hidden="true" className="absolute top-1.5 left-[calc(50%+8px)] size-2 bg-blue-600 dark:bg-blue-400" />}
+					{applications?.count !== undefined && <span aria-hidden="true" className="absolute top-1.5 left-[calc(50%+8px)] size-2 bg-blue-600 dark:bg-blue-400" />}
 				</button>
 			</nav>
 

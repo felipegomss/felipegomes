@@ -2,7 +2,8 @@
 // junta tudo. Módulo novo (tarefas, agenda…) = mais uma função na lista.
 import { getEmailStats } from "@/lib/email/stats";
 import { formatDay } from "@/lib/format-date";
-import { getJobStats } from "@/lib/jobs/stats";
+import { daysUntil } from "@/lib/applications/model";
+import { applicationCounts, listApplications } from "@/lib/applications/service";
 import { PET_NAV, petPhoto } from "@/lib/pets/registry";
 import { loadPetPage } from "@/lib/pets/repo";
 import { computePetStats } from "@/lib/pets/stats";
@@ -90,32 +91,53 @@ function relative(date: Date, now: Date): string {
 }
 
 async function jobsModule({ locale, now }: Ctx): Promise<HomeModule> {
-  const jobs = await getJobStats();
-  const href = `/${locale}/admin/jobs`;
-  const fresh = jobs.byStatus.new;
+  const [counts, pending] = await Promise.all([applicationCounts(), listApplications({ status: "to_apply", limit: 200 })]);
+  const href = `/${locale}/admin/candidaturas`;
+  const today = todayKey(now);
+  const alerts: HomeAlert[] = [];
+  const urgent = pending.filter((a) => {
+    const d = daysUntil(a.deadline, today);
+    return d !== null && d >= 0 && d <= 3;
+  });
+  if (urgent.length > 0) {
+    alerts.push({
+      id: "applications:deadline",
+      tone: "warn",
+      source: "Candidaturas",
+      title: urgent.length === 1 ? `Prazo perto: ${urgent[0].company}` : `${urgent.length} candidaturas com prazo nos próximos 3 dias`,
+      detail: urgent.length === 1 ? urgent[0].role : urgent.map((a) => a.company).slice(0, 3).join(", "),
+      href,
+    });
+  }
+  if (counts.emailsToApply > 0) {
+    alerts.push({
+      id: "applications:emails",
+      tone: "info",
+      source: "Candidaturas",
+      title: `${plural(counts.emailsToApply, "email esperando", "emails esperando")} seu ok`,
+      href: `${href}?aba=email`,
+    });
+  }
+  if (counts.formsToApply > 0) {
+    alerts.push({
+      id: "applications:forms",
+      tone: "info",
+      source: "Candidaturas",
+      title: `${plural(counts.formsToApply, "formulário", "formulários")} para preencher`,
+      href: `${href}?aba=forms`,
+    });
+  }
   return {
     id: "jobs",
-    title: "Vagas",
+    title: "Candidaturas",
     href,
     icon: "briefcase",
     stats: [
-      { label: "Novas", value: String(fresh) },
-      { label: "Favoritas", value: String(jobs.starred) },
-      { label: "Contatadas", value: String(jobs.byStatus.contacted) },
+      { label: "A aplicar", value: String(counts.formsToApply + counts.emailsToApply) },
+      { label: "Em processo", value: String(counts.applied + counts.in_process) },
+      { label: "Propostas", value: String(counts.offer) },
     ],
-    alerts:
-      fresh > 0
-        ? [
-            {
-              id: "jobs:new",
-              tone: "info",
-              source: "Vagas",
-              title: `${plural(fresh, "vaga nova", "vagas novas")} para revisar`,
-              detail: jobs.lastScrapedAt ? `busca ${relative(jobs.lastScrapedAt, now)}` : undefined,
-              href,
-            },
-          ]
-        : [],
+    alerts,
   };
 }
 

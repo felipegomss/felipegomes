@@ -1,6 +1,6 @@
 // Indicadores da sidebar: ponto quando um pet tem pendência urgente e a
-// contagem de vagas novas. Chave = caminho do item na navegação.
-import { getJobStats } from "@/lib/jobs/stats";
+// contagem de candidaturas esperando por ele. Chave = caminho do item na navegação.
+import { applicationCounts } from "@/lib/applications/service";
 import { PET_NAV } from "@/lib/pets/registry";
 import { loadPetPage } from "@/lib/pets/repo";
 import { taskCounts, todayKey } from "@/lib/tasks/model";
@@ -13,9 +13,9 @@ export type NavBadges = Record<string, NavBadge>;
 export async function getNavBadges(locale: string): Promise<NavBadges> {
   const now = new Date();
   const badges: NavBadges = {};
-  const [pets, jobs, tasks] = await Promise.allSettled([
+  const [pets, apps, tasks] = await Promise.allSettled([
     Promise.all(PET_NAV.map((p) => loadPetPage(p.slug))),
-    getJobStats(),
+    applicationCounts(),
     listOpenTasks(),
   ]);
 
@@ -32,9 +32,17 @@ export async function getNavBadges(locale: string): Promise<NavBadges> {
       }
     }
   }
-  if (jobs.status === "fulfilled" && jobs.value.byStatus.new > 0) {
-    const n = jobs.value.byStatus.new;
-    badges[`/${locale}/admin/jobs`] = { count: n, label: `${n} ${n === 1 ? "vaga nova" : "vagas novas"}` };
+  if (apps.status === "fulfilled") {
+    const { formsToApply: forms, emailsToApply: emails } = apps.value;
+    const n = forms + emails;
+    if (n > 0) {
+      badges[`/${locale}/admin/candidaturas`] = {
+        count: n,
+        label: [forms && `${forms} ${forms === 1 ? "formulário" : "formulários"}`, emails && `${emails} ${emails === 1 ? "email" : "emails"} para aprovar`]
+          .filter(Boolean)
+          .join(", "),
+      };
+    }
   }
   if (tasks.status === "fulfilled") {
     const c = taskCounts(tasks.value, todayKey(now));

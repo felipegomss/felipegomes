@@ -8,6 +8,7 @@ import {
 } from "@react-pdf/renderer";
 import { contact, skillsByCategory } from "@/lib/constants";
 import { jobs } from "../../data/portfolio";
+import type { CvVariant } from "@/lib/applications/model";
 import ptBR from "@/messages/pt-BR.json";
 import en from "@/messages/en.json";
 
@@ -82,11 +83,32 @@ const s = StyleSheet.create({
   skillLabel: {
     fontFamily: "Times-Bold",
   },
+  summary: {
+    fontSize: 9.5,
+    marginBottom: 2,
+  },
 });
 
 const categoryKeys = Object.keys(skillsByCategory) as (keyof typeof skillsByCategory)[];
 
-export function CvDocument({ locale }: { locale: string }) {
+/** Bullets de uma experiência: os escolhidos pela variante (na ordem dela) ou todos. */
+function bulletNumbers(key: string, count: number, variant?: CvVariant): number[] {
+  const picked = variant?.bullets?.[key];
+  if (!picked) return Array.from({ length: count }, (_, j) => j + 1);
+  return picked.filter((n) => Number.isInteger(n) && n >= 1 && n <= count);
+}
+
+function skillList(key: (typeof categoryKeys)[number], variant?: CvVariant): readonly string[] {
+  const custom = variant?.skills?.[key];
+  return custom && custom.length > 0 ? custom : skillsByCategory[key];
+}
+
+/**
+ * CV em PDF. Sem `variant` é o CV padrão do site. Com `variant` (uma vaga
+ * específica), troca subtítulo, adiciona resumo, escolhe/ordena bullets e
+ * reordena skills; o texto dos bullets continua sendo o do site.
+ */
+export function CvDocument({ locale, variant }: { locale: string; variant?: CvVariant }) {
   const msg = messages[locale] || messages["pt-BR"];
   const sidebar = msg.sidebar;
   const exp = msg.experience;
@@ -96,7 +118,7 @@ export function CvDocument({ locale }: { locale: string }) {
     <Document title={`${contact.shortName} · CV`} author={contact.name}>
       <Page size="A4" style={s.page}>
         <Text style={s.name}>{contact.shortName}</Text>
-        <Text style={s.subtitle}>{sidebar.subtitle}</Text>
+        <Text style={s.subtitle}>{variant?.subtitle || sidebar.subtitle}</Text>
 
         <View style={s.header}>
           <View style={s.headerCol}>
@@ -137,18 +159,22 @@ export function CvDocument({ locale }: { locale: string }) {
           </View>
         </View>
 
+        {variant?.summary ? <Text style={s.summary}>{variant.summary}</Text> : null}
+
         <Text style={s.sectionTitle}>{exp.title}</Text>
         {jobs.map((job, i) => {
           const data = exp[job.key as keyof typeof exp] as Record<string, string>;
+          const numbers = bulletNumbers(job.key, job.count, variant);
+          if (variant?.bullets?.[job.key] && numbers.length === 0) return null;
           return (
             <View key={i} style={s.jobBlock} wrap={false}>
               <Text style={s.jobHeader}>
                 {data.role} · {job.company}
                 {data.location ? ` · ${data.location}` : ""} · {data.period}
               </Text>
-              {Array.from({ length: job.count }, (_, j) => (
-                <Text key={j} style={s.bullet}>
-                  •  {data[`h${j + 1}`]}
+              {numbers.map((n) => (
+                <Text key={n} style={s.bullet}>
+                  •  {data[`h${n}`]}
                 </Text>
               ))}
             </View>
@@ -167,7 +193,7 @@ export function CvDocument({ locale }: { locale: string }) {
         {categoryKeys.map((key) => (
           <Text key={key} style={s.skillLine}>
             <Text style={s.skillLabel}>{sk[key]}: </Text>
-            {skillsByCategory[key].join(", ")}
+            {skillList(key, variant).join(", ")}
           </Text>
         ))}
         <Text style={s.skillLine}>

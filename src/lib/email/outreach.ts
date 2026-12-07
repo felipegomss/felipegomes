@@ -3,7 +3,9 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { Resend } from "resend";
 import { OutreachEmail } from "@/emails/outreach";
+import type { CvVariant } from "@/lib/applications/model";
 import { contact, cvFilename } from "@/lib/constants";
+import { cvFileFor, renderCv } from "@/lib/cv/render";
 
 export type OutreachInput = {
   to: string[];
@@ -11,6 +13,10 @@ export type OutreachInput = {
   body: string;
   locale?: "pt-BR" | "en";
   attachCv?: boolean;
+  /** CV ajustado para a vaga (implica anexar o CV). Sem isto, anexa o CV padrão. */
+  cvVariant?: CvVariant | null;
+  /** Empresa, para o nome do arquivo do CV ajustado. */
+  cvCompany?: string | null;
 };
 
 function client(): Resend | null {
@@ -29,7 +35,10 @@ export async function sendOutreach(input: OutreachInput): Promise<{ ok: true; id
 
   const locale = input.locale === "en" ? "en" : "pt-BR";
   const attachments: { filename: string; content: Buffer }[] = [];
-  if (input.attachCv) {
+  const attachCv = !!input.attachCv || !!input.cvVariant;
+  if (input.cvVariant) {
+    attachments.push({ filename: cvFileFor(locale, input.cvCompany), content: await renderCv(locale, input.cvVariant) });
+  } else if (attachCv) {
     const fileName = cvFilename(locale);
     attachments.push({ filename: fileName, content: readFileSync(join(process.cwd(), "public/cv", fileName)) });
   }
@@ -38,7 +47,7 @@ export async function sendOutreach(input: OutreachInput): Promise<{ ok: true; id
     from: `${contact.name} <${fromAddress}>`,
     to,
     subject: input.subject,
-    react: OutreachEmail({ body: input.body, locale, attachCv: !!input.attachCv }),
+    react: OutreachEmail({ body: input.body, locale, attachCv }),
     attachments,
   });
   if (error || !data) return { ok: false, error: error?.message ?? "Falha no envio." };

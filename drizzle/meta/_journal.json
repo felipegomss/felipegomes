@@ -64,6 +64,13 @@
       "when": 1795821276351,
       "tag": "0008_salvos_transcript",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795907676351,
+      "tag": "0009_candidaturas",
+      "breakpoints": true
     }
   ]
 }

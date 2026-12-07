@@ -9,6 +9,7 @@ import {
 	PlugIcon,
 	ListChecksIcon,
 	PawPrintIcon,
+	SearchIcon,
 	SendIcon,
 	WrenchIcon,
 } from "lucide-react";
@@ -79,7 +80,8 @@ export function buildNavGroups(
 		{
 			label: "Trabalho",
 			items: [
-				{ title: "Vagas", path: `${base}/jobs`, icon: <BriefcaseIcon />, isActive: startsWith(`${base}/jobs`) },
+				{ title: "Candidaturas", path: `${base}/candidaturas`, icon: <BriefcaseIcon />, isActive: startsWith(`${base}/candidaturas`) },
+				{ title: "Vagas coletadas", path: `${base}/jobs`, icon: <SearchIcon />, isActive: startsWith(`${base}/jobs`) },
 				{ title: "Compor email", path: `${base}/email`, icon: <SendIcon />, isActive: is(`${base}/email`) },
 				{
 					title: "Emails enviados",
