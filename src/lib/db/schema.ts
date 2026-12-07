@@ -256,3 +256,77 @@ export const apiTokens = pgTable("api_tokens", {
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
 });
+
+// ── Candidaturas ─────────────────────────────────────────────────────────────
+// Uma linha por vaga em que o Felipe se candidata (ou vai se candidatar).
+// Pode vir de uma vaga coletada (`jobId`) ou ser registrada à mão/pelo agente.
+// `applyMethod` diz se a candidatura sai por email (o agente envia, depois do
+// sim dele) ou por formulário (ele preenche). O andamento do processo seletivo
+// fica em `application_events` (linha do tempo) e no `stage` atual.
+export const applications = pgTable(
+  "applications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    jobId: uuid("job_id").references(() => jobPosts.id, { onDelete: "set null" }),
+    company: text("company").notNull(),
+    role: text("role").notNull(),
+    jobUrl: text("job_url"),
+    /** "email" | "form" */
+    applyMethod: text("apply_method").notNull().default("form"),
+    /** Email de destino ou link do formulário. */
+    applyTo: text("apply_to"),
+    location: text("location"),
+    salary: text("salary"),
+    /** to_apply → applied → in_process → offer | rejected | withdrawn | dismissed */
+    status: text("status").notNull().default("to_apply"),
+    /** Etapa atual em texto livre: "Triagem RH", "Entrevista técnica"… */
+    stage: text("stage"),
+    deadline: date("deadline", { mode: "string" }),
+    /** Ajustes do CV para esta vaga (subtítulo, resumo, ordem dos bullets, skills). */
+    cvVariant: jsonb("cv_variant"),
+    cvLocale: text("cv_locale"),
+    emailSubject: text("email_subject"),
+    emailBody: text("email_body"),
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+    sentEmailId: text("sent_email_id"),
+    contactName: text("contact_name"),
+    contactEmail: text("contact_email"),
+    /** Anotações livres e preparação para entrevistas (markdown). */
+    notes: text("notes"),
+    /** "agent" (MCP) ou null (app) */
+    via: text("via"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(sql`now()`),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(sql`now()`),
+  },
+  (table) => [
+    index("applications_status_idx").on(table.status, table.updatedAt.desc()),
+    index("applications_job_url_idx").on(table.jobUrl),
+    index("applications_apply_to_idx").on(table.applyTo),
+  ],
+);
+
+export type ApplicationRow = typeof applications.$inferSelect;
+
+// Linha do tempo de cada candidatura: retorno da empresa, etapa nova,
+// entrevista marcada, nota de preparação.
+export const applicationEvents = pgTable(
+  "application_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    /** Quando aconteceu (pode ser no futuro, ex.: entrevista marcada). */
+    at: timestamp("at", { withTimezone: true }).notNull().default(sql`now()`),
+    /** applied | reply | stage | interview | offer | rejected | note */
+    kind: text("kind").notNull().default("note"),
+    stage: text("stage"),
+    contact: text("contact"),
+    body: text("body"),
+    via: text("via"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(sql`now()`),
+  },
+  (table) => [index("application_events_app_at_idx").on(table.applicationId, table.at)],
+);
+
+export type ApplicationEventRow = typeof applicationEvents.$inferSelect;

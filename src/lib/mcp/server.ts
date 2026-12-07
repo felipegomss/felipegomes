@@ -2,6 +2,16 @@
 // Cada ferramenta chama as mesmas funções que as telas usam.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { APPLICATION_STATUSES, EVENT_KINDS, STATUS_LABELS, type ApplicationDTO } from "@/lib/applications/model";
+import {
+  addApplicationEvent,
+  createApplication,
+  findDuplicates,
+  getApplication,
+  listApplications,
+  markApplicationSent,
+  updateApplication,
+} from "@/lib/applications/service";
 import { getSentEmail, listSentEmails, sendOutreach } from "@/lib/email/outreach";
 import { getHomeData } from "@/lib/home/modules";
 import { runScrape } from "@/lib/jobs/scrape";
@@ -158,6 +168,81 @@ function compactJob(j: Awaited<ReturnType<typeof getJob>>) {
   };
 }
 
+const APP_STATUS_MAP = {
+  a_aplicar: "to_apply",
+  enviada: "applied",
+  em_processo: "in_process",
+  proposta: "offer",
+  recusada: "rejected",
+  desisti: "withdrawn",
+  dispensada: "dismissed",
+} as const satisfies Record<string, (typeof APPLICATION_STATUSES)[number]>;
+const APP_STATUS_PT = Object.fromEntries(Object.entries(APP_STATUS_MAP).map(([pt, en]) => [en, pt])) as Record<string, string>;
+const EVENT_KIND_MAP = {
+  enviada: "applied",
+  retorno: "reply",
+  etapa: "stage",
+  entrevista: "interview",
+  proposta: "offer",
+  recusa: "rejected",
+  anotacao: "note",
+} as const satisfies Record<string, (typeof EVENT_KINDS)[number]>;
+const EVENT_KIND_PT = Object.fromEntries(Object.entries(EVENT_KIND_MAP).map(([pt, en]) => [en, pt])) as Record<string, string>;
+
+const cvVariantSchema = z
+  .object({
+    subtitulo: z.string().optional().describe("Linha abaixo do nome, ex.: 'Senior Front-end Engineer · React, Next.js, TypeScript'"),
+    resumo: z.string().optional().describe("2-3 linhas no topo, só com fatos do CV/site dele"),
+    bullets: z
+      .record(z.string(), z.array(z.number().int().min(1)))
+      .optional()
+      .describe("Por experiência (automind, branddi, eisa, parallel): números dos bullets do site (h1…hN), na ordem. Lista vazia esconde a experiência."),
+    skills: z
+      .record(z.string(), z.array(z.string()))
+      .optional()
+      .describe("Por categoria de skills do site (frontend, backend, data…): itens na ordem desejada"),
+  })
+  .describe("Ajustes do CV para a vaga. O texto dos bullets é sempre o do site; nada inventado.");
+type CvVariantInput = z.infer<typeof cvVariantSchema>;
+const toVariant = (v?: CvVariantInput) =>
+  v ? { subtitle: v.subtitulo, summary: v.resumo, bullets: v.bullets, skills: v.skills } : undefined;
+
+function compactApplication(a: ApplicationDTO, full = false) {
+  return {
+    id: a.id,
+    empresa: a.company,
+    vaga: a.role,
+    status: APP_STATUS_PT[a.status] ?? a.status,
+    etapa: a.stage,
+    forma: a.applyMethod === "email" ? "email" : "formulario",
+    destino: a.applyTo,
+    link_vaga: a.jobUrl,
+    prazo: a.deadline,
+    local: a.location,
+    salario: a.salary,
+    aplicada_em: a.appliedAt,
+    contato: a.contactName || a.contactEmail ? { nome: a.contactName, email: a.contactEmail } : null,
+    atualizada_em: a.updatedAt,
+    ...(full
+      ? {
+          notas: a.notes,
+          idioma_cv: a.cvLocale,
+          cv_variante: a.cvVariant,
+          email: a.emailSubject || a.emailBody ? { assunto: a.emailSubject, corpo: a.emailBody } : null,
+          email_enviado_id: a.sentEmailId,
+          linha_do_tempo: a.events?.map((e) => ({
+            id: e.id,
+            quando: e.at,
+            tipo: EVENT_KIND_PT[e.kind] ?? e.kind,
+            etapa: e.stage,
+            contato: e.contact,
+            texto: e.body,
+          })),
+        }
+      : {}),
+  };
+}
+
 export function createMcpServer() {
   const pets = PET_NAV.map((p) => `${p.name} (${p.kind}, slug "${p.slug}")`).join("; ");
   const instructions = [
@@ -165,7 +250,9 @@ export function createMcpServer() {
     `Pets do Felipe: ${pets}. Qualquer pergunta ou registro sobre eles (comeu, pesou, trocou de pele, TPA, veterinário, "como ele está?") usa estas ferramentas pet_* — mesmo que o MCP não seja citado.`,
     "Tarefas e lembretes do Felipe ('me lembra de…', 'anota pra fazer…', 'o que tenho pra fazer?', 'marca X como feita') usam tarefas_*.",
     "Links que o Felipe manda para guardar ('salva isso', um link solto de TikTok/Instagram/X/YouTube/site) usam salvos_salvar. Perguntas que podem estar respondidas no que ele salvou ('como faço aquela polenta?', 'tinha um treino de mobilidade…', receitas, dicas, tutoriais) usam salvos_buscar primeiro: responda com base no conteúdo salvo e cite o link de onde veio; se não achar, diga que não está nos salvos antes de responder por conta própria.",
-    "Perguntas sobre vagas usam vagas_*; 'o que tenho pra hoje?' usa resumo_do_dia.",
+    "Perguntas sobre vagas coletadas usam vagas_*; 'o que tenho pra hoje?' usa resumo_do_dia.",
+    "Candidaturas (vagas em que o Felipe aplicou ou vai aplicar) usam candidaturas_*. Antes de propor uma vaga nova, rode candidaturas_verificar com o link, o email de destino e a empresa para não repetir; registre cada vaga escolhida com candidaturas_registrar (forma 'email' quando o anúncio pede o CV por email, 'formulario' quando é Gupy/LinkedIn/site). Quando ele contar um retorno de processo seletivo ('me chamaram pra entrevista', 'passei pra próxima etapa', 'recusaram'), use candidaturas_anotar na candidatura certa; para preparar uma entrevista, leia candidaturas_detalhe (linha do tempo e notas).",
+    "Candidatura por email: monte o CV ajustado (cv_variante) e o email, registre com candidaturas_registrar, mostre ao Felipe o rascunho completo (destinatário, assunto, corpo, anexo) e só chame email_enviar com candidatura_id depois do sim dele para aquele email. Várias de uma vez podem ser aprovadas em lote, mas cada email precisa estar no lote que ele aprovou.",
     "Datas no fuso de São Paulo. Para enviar email, mostre o rascunho completo e peça confirmação explícita antes de chamar email_enviar.",
   ].join("\n");
   const server = new McpServer({ name: "lfng", version: "1.0.0" }, { instructions });
@@ -547,25 +634,244 @@ export function createMcpServer() {
     async () => text(await runScrape()),
   );
 
+  // ── Candidaturas ──────────────────────────────────────────────────────────
+  server.registerTool(
+    "candidaturas_listar",
+    {
+      title: "Listar candidaturas",
+      description:
+        "Candidaturas registradas: a aplicar (formulários e emails pendentes), em andamento e encerradas, com etapa atual e prazo.",
+      inputSchema: {
+        status: z.array(z.enum(Object.keys(APP_STATUS_MAP) as [keyof typeof APP_STATUS_MAP, ...(keyof typeof APP_STATUS_MAP)[]])).optional().describe("Padrão: todas"),
+        forma: z.enum(["email", "formulario"]).optional(),
+        busca: z.string().optional().describe("Empresa, vaga ou texto das notas"),
+        limite: z.number().int().min(1).max(200).optional().describe("Padrão: 50"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ status, forma, busca, limite }) => {
+      const rows = await listApplications({
+        status: status?.map((s) => APP_STATUS_MAP[s]),
+        method: forma === "formulario" ? "form" : forma,
+        q: busca,
+        limit: limite ?? 50,
+      });
+      return text({ total: rows.length, candidaturas: rows.map((a) => compactApplication(a)) });
+    },
+  );
+
+  server.registerTool(
+    "candidaturas_detalhe",
+    {
+      title: "Detalhe da candidatura",
+      description: "Tudo de uma candidatura: linha do tempo do processo seletivo, notas de preparação, email e ajustes do CV.",
+      inputSchema: { id: z.string() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id }) => {
+      const a = await getApplication(id);
+      return a ? text(compactApplication(a, true)) : fail("Candidatura não encontrada.");
+    },
+  );
+
+  server.registerTool(
+    "candidaturas_verificar",
+    {
+      title: "Verificar duplicadas",
+      description:
+        "Confere se uma vaga já foi registrada ou contatada (mesmo link, mesmo email ou domínio de destino, mesma empresa) e se algum dos emails já recebeu mensagem do lfng.dev. Emails mandados por outra conta (ex.: Gmail) não aparecem aqui: confira lá também.",
+      inputSchema: {
+        links: z.array(z.string()).optional(),
+        emails: z.array(z.string()).optional(),
+        empresas: z.array(z.string()).optional(),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ links, emails, empresas }) => {
+      const hits = await findDuplicates({ urls: links, emails, companies: empresas });
+      let enviados_lfng: { para: string[]; assunto: string; em: string }[] | string = [];
+      if (emails?.length) {
+        const wanted = new Set(emails.map((e) => e.trim().toLowerCase()));
+        const r = await listSentEmails(100);
+        enviados_lfng = r.ok
+          ? r.data
+              .filter((m) => (m.to ?? []).some((t: string) => wanted.has(t.toLowerCase())))
+              .map((m) => ({ para: m.to, assunto: m.subject, em: m.created_at }))
+          : `não consegui consultar: ${r.error}`;
+      }
+      return text({ duplicada: hits.length > 0 || (Array.isArray(enviados_lfng) && enviados_lfng.length > 0), registros: hits, enviados_lfng });
+    },
+  );
+
+  server.registerTool(
+    "candidaturas_registrar",
+    {
+      title: "Registrar candidatura",
+      description:
+        "Registra uma vaga escolhida para candidatura (achada na web ou entre as coletadas). Recusa duplicadas (mesmo link ou destino) a menos que permitir_duplicada=true. Não envia nada.",
+      inputSchema: {
+        empresa: z.string(),
+        vaga: z.string().describe("Título da vaga"),
+        forma: z.enum(["email", "formulario"]),
+        destino: z.string().optional().describe("Email do anúncio (forma=email) ou link do formulário (forma=formulario)"),
+        link_vaga: z.string().optional().describe("Link do anúncio onde a vaga foi lida"),
+        vaga_id: z.string().optional().describe("Id de uma vaga coletada (vagas_listar), se vier de lá"),
+        local: z.string().optional().describe("Ex.: 'Remoto, LatAm', 'Remoto Brasil, PJ'"),
+        salario: z.string().optional(),
+        prazo: z.string().optional().describe("AAAA-MM-DD"),
+        idioma_cv: z.enum(["pt-BR", "en"]).optional().describe("Padrão: pt-BR"),
+        cv_variante: cvVariantSchema.optional(),
+        email_assunto: z.string().optional(),
+        email_corpo: z.string().optional(),
+        contato_nome: z.string().optional(),
+        contato_email: z.string().optional(),
+        notas: z.string().optional().describe("Por que combina, ressalvas, respostas prontas do formulário"),
+        permitir_duplicada: z.boolean().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (i) => {
+      const r = await createApplication(
+        {
+          company: i.empresa,
+          role: i.vaga,
+          applyMethod: i.forma === "formulario" ? "form" : "email",
+          applyTo: i.destino,
+          jobUrl: i.link_vaga,
+          jobId: i.vaga_id,
+          location: i.local,
+          salary: i.salario,
+          deadline: i.prazo,
+          cvLocale: i.idioma_cv,
+          cvVariant: toVariant(i.cv_variante),
+          emailSubject: i.email_assunto,
+          emailBody: i.email_corpo,
+          contactName: i.contato_nome,
+          contactEmail: i.contato_email,
+          notes: i.notas,
+          via: "agent",
+        },
+        { allowDuplicate: i.permitir_duplicada },
+      );
+      return r.ok ? text({ registrada: compactApplication(r.value) }) : fail(r.error);
+    },
+  );
+
+  server.registerTool(
+    "candidaturas_atualizar",
+    {
+      title: "Atualizar candidatura",
+      description:
+        "Muda status, etapa, prazo, notas, email ou ajustes do CV de uma candidatura. Para registrar um retorno da empresa, prefira candidaturas_anotar (fica na linha do tempo).",
+      inputSchema: {
+        id: z.string(),
+        status: z.enum(Object.keys(APP_STATUS_MAP) as [keyof typeof APP_STATUS_MAP, ...(keyof typeof APP_STATUS_MAP)[]]).optional(),
+        etapa: z.string().optional(),
+        prazo: z.string().optional().describe("AAAA-MM-DD; string vazia remove"),
+        destino: z.string().optional(),
+        local: z.string().optional(),
+        salario: z.string().optional(),
+        idioma_cv: z.enum(["pt-BR", "en"]).optional(),
+        cv_variante: cvVariantSchema.optional(),
+        email_assunto: z.string().optional(),
+        email_corpo: z.string().optional(),
+        contato_nome: z.string().optional(),
+        contato_email: z.string().optional(),
+        notas: z.string().optional().describe("Substitui as notas inteiras"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async (i) => {
+      const r = await updateApplication(i.id, {
+        status: i.status ? APP_STATUS_MAP[i.status] : undefined,
+        stage: i.etapa,
+        deadline: i.prazo,
+        applyTo: i.destino,
+        location: i.local,
+        salary: i.salario,
+        cvLocale: i.idioma_cv,
+        cvVariant: toVariant(i.cv_variante),
+        emailSubject: i.email_assunto,
+        emailBody: i.email_corpo,
+        contactName: i.contato_nome,
+        contactEmail: i.contato_email,
+        notes: i.notas,
+        via: "agent",
+      });
+      return r.ok ? text({ atualizada: compactApplication(r.value) }) : fail(r.error);
+    },
+  );
+
+  server.registerTool(
+    "candidaturas_anotar",
+    {
+      title: "Anotar no processo seletivo",
+      description:
+        "Adiciona um acontecimento à linha do tempo da candidatura: retorno, nova etapa, entrevista marcada, proposta, recusa ou anotação de preparação. Atualiza a etapa atual e o status quando fizer sentido.",
+      inputSchema: {
+        id: z.string(),
+        tipo: z.enum(Object.keys(EVENT_KIND_MAP) as [keyof typeof EVENT_KIND_MAP, ...(keyof typeof EVENT_KIND_MAP)[]]),
+        texto: z.string().optional().describe("O que aconteceu, nas palavras dele; para entrevista: com quem, formato, o que pediram"),
+        etapa: z.string().optional().describe("Ex.: 'Triagem RH', 'Entrevista técnica', 'Case', 'Entrevista final'"),
+        contato: z.string().optional().describe("Quem falou com ele (nome, cargo, email)"),
+        data: z.string().optional().describe("AAAA-MM-DD ou ISO com hora; padrão: agora. Pode ser futura (entrevista marcada)"),
+        status: z.enum(Object.keys(APP_STATUS_MAP) as [keyof typeof APP_STATUS_MAP, ...(keyof typeof APP_STATUS_MAP)[]]).optional().describe("Força um status; sem isto, o tipo decide"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (i) => {
+      const r = await addApplicationEvent(i.id, {
+        kind: EVENT_KIND_MAP[i.tipo],
+        body: i.texto,
+        stage: i.etapa,
+        contact: i.contato,
+        at: i.data,
+        status: i.status ? APP_STATUS_MAP[i.status] : undefined,
+        via: "agent",
+      });
+      return r.ok ? text(compactApplication(r.value, true)) : fail(r.error);
+    },
+  );
+
   // ── Email ─────────────────────────────────────────────────────────────────
   server.registerTool(
     "email_enviar",
     {
       title: "Enviar email",
       description:
-        "Envia um email de ola@lfng.dev (pt-BR) ou hi@lfng.dev (en), opcionalmente com o CV anexado. ANTES de chamar, mostre destinatário, assunto e corpo completos ao usuário e só envie com confirmação explícita.",
+        "Envia um email de ola@lfng.dev (pt-BR) ou hi@lfng.dev (en), opcionalmente com o CV anexado. Com candidatura_id, anexa o CV ajustado daquela candidatura e marca como enviada. ANTES de chamar, mostre destinatário, assunto, corpo e anexo completos ao usuário e só envie com confirmação explícita para aquele email.",
       inputSchema: {
         para: z.array(z.string()).min(1).describe("Endereços de destino"),
         assunto: z.string(),
         corpo: z.string().describe("Texto do email (markdown simples)"),
-        idioma: z.enum(["pt-BR", "en"]).optional().describe("Padrão: pt-BR"),
-        anexar_cv: z.boolean().optional(),
+        idioma: z.enum(["pt-BR", "en"]).optional().describe("Padrão: pt-BR (ou o idioma do CV da candidatura)"),
+        anexar_cv: z.boolean().optional().describe("Anexa o CV padrão do site"),
+        candidatura_id: z.string().optional().describe("Anexa o CV ajustado desta candidatura e a marca como enviada"),
+        cv_variante: cvVariantSchema.optional().describe("CV ajustado avulso (sem candidatura registrada)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async ({ para, assunto, corpo, idioma, anexar_cv }) => {
-      const r = await sendOutreach({ to: para, subject: assunto, body: corpo, locale: idioma ?? "pt-BR", attachCv: anexar_cv });
-      return r.ok ? text({ enviado: true, id: r.id }) : fail(r.error);
+    async ({ para, assunto, corpo, idioma, anexar_cv, candidatura_id, cv_variante }) => {
+      const app = candidatura_id ? await getApplication(candidatura_id) : null;
+      if (candidatura_id && !app) return fail("Candidatura não encontrada.");
+      if (app && app.status !== "to_apply") return fail(`Esta candidatura já está como "${STATUS_LABELS[app.status]}". Nada enviado.`);
+      const locale = idioma ?? app?.cvLocale ?? "pt-BR";
+      const r = await sendOutreach({
+        to: para,
+        subject: assunto,
+        body: corpo,
+        locale,
+        attachCv: anexar_cv || !!app,
+        cvVariant: app?.cvVariant ?? toVariant(cv_variante),
+        cvCompany: app?.company,
+      });
+      if (!r.ok) return fail(r.error);
+      if (app) {
+        await updateApplication(app.id, { emailSubject: assunto, emailBody: corpo, via: "agent" });
+        const marked = await markApplicationSent(app.id, r.id, "agent");
+        return text({ enviado: true, id: r.id, candidatura: marked.ok ? compactApplication(marked.value) : null });
+      }
+      return text({ enviado: true, id: r.id });
     },
   );
 

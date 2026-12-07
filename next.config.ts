@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
   // apple-touch-icon do HTML ao "Adicionar à Tela de Início"; com streaming,
   // páginas dinâmicas (pets) mandavam as tags só depois.
   htmlLimitedBots: /.*/,
+  // O CV ajustado por vaga é gerado no servidor (rotas de candidatura e MCP);
+  // o react-pdf carrega fontes e wasm do próprio pacote, então fica fora do bundle.
+  serverExternalPackages: ["@react-pdf/renderer"],
   experimental: {
     optimizePackageImports: [
       "nucleo-arcade",

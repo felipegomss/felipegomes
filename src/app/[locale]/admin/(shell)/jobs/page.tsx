@@ -252,13 +252,53 @@ export default function JobsPage() {
     if (selectedJob?.id === id) setSelectedJob(updated);
   }
 
+  const [addingId, setAddingId] = useState<string | null>(null);
+
+  /** Leva a vaga para Candidaturas (por email se o anúncio tiver email de contato). */
+  async function addToApplications(job: Job) {
+    setAddingId(job.id);
+    setError(null);
+    try {
+      const email = job.contactEmails?.[0];
+      const res = await fetch("/api/applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jobId: job.id,
+          company: job.company || "(empresa não informada)",
+          role: job.title || "(sem título)",
+          jobUrl: job.url,
+          location: job.location,
+          applyMethod: email ? "email" : "form",
+          applyTo: email ?? job.url,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(body.error ?? "Erro ao adicionar.");
+      window.location.href = `/${locale}/admin/candidaturas?aba=${email ? "email" : "forms"}`;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erro.");
+    } finally {
+      setAddingId(null);
+    }
+  }
+
   const hasMore = jobs.length < total;
 
   return (
     <div className="flex flex-col gap-4">
       {/* Title + actions */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h1 className="font-heading text-2xl font-semibold tracking-tight">Vagas</h1>
+        <div>
+          <h1 className="font-heading text-2xl font-semibold tracking-tight">Vagas coletadas</h1>
+          <p className="text-sm text-muted-foreground">
+            O que a coleta diária encontrou. As que valem a pena viram{" "}
+            <a href={`/${locale}/admin/candidaturas`} className="underline underline-offset-2">
+              candidaturas
+            </a>
+            .
+          </p>
+        </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={load} disabled={loading}>
             <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />
@@ -542,6 +582,10 @@ export default function JobsPage() {
                       )}
                     />
                     {selectedJob.starred ? "Desfavoritar" : "Favoritar"}
+                  </Button>
+                  <Button size="sm" onClick={() => addToApplications(selectedJob)} disabled={addingId === selectedJob.id}>
+                    <BriefcaseIcon className="size-3.5" />
+                    {addingId === selectedJob.id ? "Adicionando..." : "Candidatar"}
                   </Button>
                   {selectedJob.status !== "contacted" && (
                     <Button variant="outline" size="sm" onClick={() => updateStatus(selectedJob.id, "contacted")}>
