@@ -1,5 +1,7 @@
 /**
- * REQUIRED match: a job is only relevant if it mentions React (or Next.js).
+ * REQUIRED match: a job is relevant if it mentions React (or Next.js), or if it
+ * is a backend / full-stack role on a stack Felipe works with (Node.js, NestJS,
+ * .NET/C#, TypeScript, Go) even when React isn't named.
  * Covers variants:
  *   - React, react.js, ReactJS, react-native, React Native
  *   - Next.js, NextJS, nextjs (plain "next" alone is too noisy — requires .js/js suffix)
@@ -7,8 +9,21 @@
 const REACT_RE = /(?<![a-z])react(?:js|\.js|\s+native|-native)?(?![a-z])/i;
 const NEXT_RE = /(?<![a-z])next(?:js|\.js)(?![a-z])/i;
 
+const SERVER_STACK_RE =
+  /(?<![a-z])(?:node(?:\.?js)?|nestjs|nest\.js|\.net|c#|asp\.net|typescript|golang)(?![a-z])/i;
+const SERVER_ROLE_RE =
+  /(?<![a-z])(?:back[\s-]?end|full[\s-]?stack|fullstack)(?![a-z])/i;
+
 function matchesReactStack(text: string): boolean {
   return REACT_RE.test(text) || NEXT_RE.test(text);
+}
+
+function matchesServerStack(text: string): boolean {
+  return SERVER_STACK_RE.test(text) && SERVER_ROLE_RE.test(text);
+}
+
+function matchesTargetStack(text: string): boolean {
+  return matchesReactStack(text) || matchesServerStack(text);
 }
 
 /** Bonus matches — extracted for display badges, not required for relevance.
@@ -37,6 +52,13 @@ export const BONUS_KEYWORDS = [
   // Mode
   "remoto",
   "remote",
+  // Server stack (also counts toward relevance for backend/full-stack roles)
+  "nestjs",
+  ".net",
+  "c#",
+  "golang",
+  "backend",
+  "back-end",
 ] as const;
 
 export const NEGATIVE_KEYWORDS = [
@@ -99,6 +121,8 @@ export type MatchResult = {
   matched: string[];
   rejected: string[];
   hasReactStack: boolean;
+  /** React/Next.js, or a backend/full-stack role on Node/.NET/TypeScript/Go. */
+  hasTargetStack: boolean;
 };
 
 export function matchKeywords(text: string): MatchResult {
@@ -116,10 +140,10 @@ export function matchKeywords(text: string): MatchResult {
     if (pattern.test(text)) rejected.push(keyword);
   }
 
-  return { matched, rejected, hasReactStack };
+  return { matched, rejected, hasReactStack, hasTargetStack: hasReactStack || matchesServerStack(text) };
 }
 
-/** A job is relevant if it mentions React/Next.js AND has no negative keywords. */
+/** A job is relevant if it is on the target stack AND has no negative keywords. */
 export function isRelevant(text: string): boolean {
-  return matchesReactStack(text) && !NEGATIVE_MATCHERS.some((m) => m.pattern.test(text));
+  return matchesTargetStack(text) && !NEGATIVE_MATCHERS.some((m) => m.pattern.test(text));
 }

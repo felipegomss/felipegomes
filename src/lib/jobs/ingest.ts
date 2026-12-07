@@ -50,8 +50,8 @@ export async function ingestJobs(jobs: ScrapedJob[]): Promise<IngestResult> {
     }
 
     const searchText = `${job.title ?? ""}\n${job.body}`;
-    const { matched, rejected, hasReactStack } = matchKeywords(searchText);
-    if (!hasReactStack || rejected.length > 0) {
+    const { matched, rejected, hasTargetStack } = matchKeywords(searchText);
+    if (!hasTargetStack || rejected.length > 0) {
       stats.rejected += 1;
       continue;
     }
